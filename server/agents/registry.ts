@@ -99,10 +99,10 @@ const ACP_PROBE_TIMEOUT_MS = 20_000;
 const SDK_PROBE_TIMEOUT_MS = 20_000;
 
 /**
- * 群聊这类「先确认成员状态」的等待上限。
- * 超过就按「状态未知但可发」继续，绝不让一轮对话无限挂着。
+ * 群聊、助理派活这类「先确认成员状态」的等待上限。检测完成即继续，不会等满。
+ * CLI 和 ACP 冷启动常超过 3 秒。到点仍没结果就继续，绝不让一轮对话无限挂着。
  */
-const ENSURE_PROBED_BUDGET_MS = 3_000;
+const ENSURE_PROBED_BUDGET_MS = 8_000;
 /** 前端可显式指定预算，但不允许无限等 */
 export const MAX_SINGLE_PROBE_TIMEOUT_MS = 180_000;
 
@@ -901,7 +901,8 @@ class AgentRegistry {
    * 确保指定 Agent 的状态是新鲜的（供群聊这类「必须先知道谁能用」的场景）。
    * 已新鲜的直接命中缓存，不会重复起进程。
    *
-   * 带**总预算**：到点没探完就按「未知但可发」放行并返回 timedOut。
+   * 带**总预算**：到点没探完就放行并返回 timedOut。程序和配置没变时保留之前的就绪结论，
+   * 否则标为「未知但可发」。底层探测继续执行，返回后以真实结果为准。
    * 群聊不应该因为某个成员冷启动慢（比如 SDK 的 initialize）把整轮挂住。
    */
   async ensureProbed(
@@ -928,6 +929,7 @@ class AgentRegistry {
     const timedOut = targets.filter(id => !this.isFresh(id));
     for (const id of timedOut) {
       const prev = this.statuses.get(id);
+      if (prev?.availability === 'ready' && this.unchangedSinceProbe(id, prev)) continue;
       // 不写 probedAt：下一轮还会重试；这一轮只保证「能继续发」
       this.storeProbeStatus(
         id,
@@ -944,6 +946,15 @@ class AgentRegistry {
       );
     }
     return { timedOut };
+  }
+
+  /** 程序、登录和模型配置是否与上次完成检测时一致。 */
+  private unchangedSinceProbe(id: string, status: AgentStatus): boolean {
+    if (!this.probedAt.has(id)) return false;
+    const def = findDef(id);
+    if (!def || def.http) return true;
+    const stamp = this.discoveryStamps.get(id);
+    return !!stamp && stamp.config === configStamp(def) && stamp.binary === fileStamp(status.binaryPath);
   }
 
   private storeProbeStatus(id: string, status: AgentStatus, externalChange = false): AgentStatus {
@@ -964,6 +975,8 @@ class AgentRegistry {
       !!previous.version && !!status.version && previous.version !== status.version)));
     const next: AgentStatus = {
       ...withProbeOutcome(status),
+      lastKnown: status.probeState !== 'timeout' ? undefined
+        : previous?.availability === 'unknown' ? previous.lastKnown : previous?.availability,
       catalogRevision: (previous?.catalogRevision ?? 0) + Number(externalChange),
       lastCanary: resetEvidence || staleFailure(previous?.lastCanary?.diagnostic) ? undefined : previous?.lastCanary,
       lastDiagnostic: resetEvidence || staleFailure(previous?.lastDiagnostic) ? undefined : previous?.lastDiagnostic,

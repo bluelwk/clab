@@ -113,7 +113,7 @@ export function readTeamPlan(plan: Record<string, unknown> | null, members: stri
 /** A prior with two successes and two failures keeps a single call from dominating.
  * Compare only reported USD prices. Missing data gets no discount or penalty. */
 export function rankMembers(ids: string[], task: TeamTask, deps: Pick<OrchestratorDeps,
-  'isUsable'|'canWork'|'capabilities'|'history'|'skillScore'|'economyCost'>, busy: Set<string>) {
+  'isUsable'|'canWork'|'capabilities'|'history'|'skillScore'|'economyCost'|'unconfirmed'>, busy: Set<string>) {
   const candidates = ids.filter(id => (!task.assigned || task.assigned === id) && deps.isUsable(id) && (deps.canWork?.(id) ?? true) &&
     task.requires.every(c => deps.capabilities?.(id).includes(c)));
   const costs = candidates.map(id => deps.history?.(id)?.medianUSD).filter((v): v is number => v != null);
@@ -142,6 +142,7 @@ export function rankMembers(ids: string[], task: TeamTask, deps: Pick<Orchestrat
     ].filter(Boolean);
     const expense = priceRatio === -1 ? Infinity : priceRatio ?? 0;
     return { id, score, expense, reason: reasons.join('，') || (id === task.preferred ? '按主控建议' : '按可用成员顺序') };
-  }).sort((a, b) => a.expense - b.expense || b.score - a.score);
+  }).sort((a, b) => Number(!!deps.unconfirmed?.(a.id)) - Number(!!deps.unconfirmed?.(b.id)) ||
+    a.expense - b.expense || b.score - a.score);
 }
 

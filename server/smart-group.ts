@@ -1,16 +1,17 @@
-import type { PermissionMode } from './agents/types.js';
+import { probeUnanswered, type PermissionMode } from './agents/types.js';
 import { registry } from './agents/registry.js';
 import type { AgentTurnResult } from './orchestrator.js';
 import type { GroupDecision } from '../shared/smart-group.js';
 
-// 尚未连接的本机成员可以入选。真正执行时仍需单独检查连接和权限。
+// 尚未连接和检测超时的本机成员可以入选。真正执行时仍需单独检查连接和权限。
 export function availableForTurn(id: string) {
   const status = registry.get(id)?.status;
-  return status?.availability === 'ready' || (status?.onDemand === true && status.groupReady !== false);
+  return status?.availability === 'ready' || (status?.onDemand === true && status.groupReady !== false) ||
+    probeUnanswered(status);
 }
 
 export function availableForPlanning(id: string) {
-  return availableForTurn(id) &&
+  return availableForTurn(id) && !probeUnanswered(registry.get(id)?.status) &&
     (registry.supportsIsolatedReview(id) || registry.canEnforce(id,'plan'));
 }
 

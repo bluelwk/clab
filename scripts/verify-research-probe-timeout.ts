@@ -31,7 +31,7 @@ check('仅研究预检接入研究专用预算',
 check('普通群聊仍使用注册表默认预算',
   /else await registry\.ensureProbed\(eligibleToProbe\)/.test(routeSource));
 
-// A member that takes slightly longer than the ordinary 3s budget must finish
+// A member that takes longer than 3s to start must finish
 // preflight and remain ready for planning.
 let ready = false;
 const slowResult = await ensureResearchMembersProbed(['slow'], async (_ids, budgetMs) => {
@@ -41,7 +41,7 @@ const slowResult = await ensureResearchMembersProbed(['slow'], async (_ids, budg
   });
   return { timedOut: [] };
 });
-check('成员略超普通 3 秒后就绪时研究预检等待完成', ready && slowResult.timedOut.length === 0);
+check('成员启动略超 3 秒时研究预检等待完成', ready && slowResult.timedOut.length === 0);
 
 // A stuck probe still has a hard cap and receives an explicit timeout label.
 const started = Date.now();

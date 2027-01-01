@@ -585,6 +585,8 @@ export interface AgentStatus {
    * 而不是「未登录」，否则用户会反复去登录一个其实已经登录好的账号。
    */
   probeState?: AgentProbeState;
+  /** 本次检测没等到结果时，保留上一次的明确结论。由注册表维护。 */
+  lastKnown?: AgentAvailability;
   /**
    * P0：最近一次**运行期**失败的诊断归类（诊断分类学契约，shared/diagnostics）。
    *
@@ -960,6 +962,15 @@ export function toAgentInfo(
     diagnostic,
     ...(canary ? { canary: { state: canary.state, at: canary.at } } : {}),
   };
+}
+
+/**
+ * 检测没等到结果，且没有已知障碍。这类成员可以尝试真实调用，由调用结果判断是否可用。
+ * 之前已确认未登录、未安装或连接不可达的成员不在此列。
+ */
+export function probeUnanswered(status?: AgentStatus): boolean {
+  return status?.availability === 'unknown' && status.probeState === 'timeout' && status.groupReady !== false &&
+    (!status.lastKnown || status.lastKnown === 'ready');
 }
 
 const CALL_AVAILABILITY: Record<DiagnosticClass, AgentStatus['availability']> = {

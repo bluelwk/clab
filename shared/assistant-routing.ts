@@ -24,6 +24,8 @@ export interface AssistantRouteMember {
   id: string;
   name: string;
   ready: boolean;
+  /** The last check got no answer. The member may be tried, but confirmed members rank first. */
+  unconfirmed?: boolean;
   api: boolean;
   apiRoute?: string;
   providerName?: string;
