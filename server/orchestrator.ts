@@ -171,6 +171,8 @@ export interface OrchestratorDeps {
 
   /** 该 Agent 当前是否可调用；不可用的会被排除在编排之外 */
   isUsable(agentId: string): boolean;
+  /** The last status check got no answer. Such a member may be tried, after the confirmed ones. */
+  unconfirmed?(agentId: string): boolean;
   unavailableLabel?(agentId: string): string;
   /** 可选的技能相关度，用于默认分派优先排序；平分时保留群成员顺序。 */
   skillScore?(agentId: string, prompt: string): number;

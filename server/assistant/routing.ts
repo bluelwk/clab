@@ -12,6 +12,7 @@ import { applicableWindows } from '../../shared/agent-quota.js';
 import { getCachedDefaultModelForAgent } from '../agents/modelCatalog.js';
 import { ASSISTANT_SESSION_ID as owner, isAssistantChat } from '../../shared/assistant-session.js';
 import { registry } from '../agents/registry.js';
+import { probeUnanswered } from '../agents/types.js';
 import { loadHiddenAgentIds } from '../agents/hiddenAgents.js';
 import { permissionSupportFor } from '../agents/permissions.js';
 import { readAgentQuotaGroups } from '../agents/quota-registry.js';
@@ -86,6 +87,9 @@ async function refresh(ids: string[], force = false) {
 export async function refreshAllowance(agent: string) {
   const p=currentPolicy();
   if (!p || (agent!==fixedAgent() && !p.agents.includes(agent))) return;
+  // An unchecked member is not an unavailable one. A check that already timed out is not repeated here.
+  const status=registry.get(agent)?.status;
+  if (status?.availability==='unknown' && !probeUnanswered(status) && registry.needsProbe([agent])) await registry.ensureProbed([agent]);
   // Re-check the account before admitting a task. Quota readers cache the network result.
   await refresh([agent]);
 }
@@ -97,7 +101,8 @@ function members(usage?: Map<string,number>, route?: {agent: string; model?: str
       (controller?.agent_id === a.id ? controller.model : undefined) || getCachedDefaultModelForAgent(a.id);
     const provider = boundProvider(a.id);
     const apiRoute = provider ? 'shared:' + provider.id : a.kind === 'http' ? 'direct' : undefined;
-    return {id:a.id,name:a.name,ready:a.status.availability==='ready',api:!!apiRoute,apiRoute,providerName:provider?.name,
+    const unconfirmed = probeUnanswered(a.status);
+    return {id:a.id,name:a.name,ready:a.status.availability==='ready' || unconfirmed,unconfirmed,api:!!apiRoute,apiRoute,providerName:provider?.name,
       capabilities:a.capabilities,modes:permissionSupportFor(a.id,a.status.version,a.status.nativeAutoApproval,a.kind).enforced,
       control:assistantClabToolsAvailable(a.id),
       isolated:registry.supportsIsolatedReview(a.id),remaining:apiRoute?null:quotaLeft(snapshots.get(a.id), Date.now(), model),
@@ -136,7 +141,7 @@ export function rankMembers(p: AssistantPolicy, rows: Member[], fixed: string,
     const preferred = row.id===p.preferred && (delegated || needs.length>0);
     // Staying with the controller only helps its own conversation. A delegated task starts fresh.
     const home = fixed===row.id && !delegated ? (needs.length ? 12 : 150) : 0;
-    const score = (preferred ? 10000 : 0) + matches.length * 150 + (row.remaining ?? -5) + home;
+    const score = (preferred ? 10000 : 0) + matches.length * 150 + (row.remaining ?? -5) + home - (row.unconfirmed ? 20 : 0);
     const reason = [...preferred ? ['preferred'] : [],...matches.length ? matches : ['chat'],permission,row.remaining === null ? 'unknown' : row.remaining+'%'].join(' ');
     return [{agent:row.id,permission,score,reason}];
   }).sort((a,b)=>b.score-a.score || a.agent.localeCompare(b.agent));
@@ -173,7 +178,7 @@ export async function routeAssistant(text:string, sessionMode:string, required?:
   if (!required && !callerSession && needsConversation(text)) required=fixed;
   // Runaway chains are stopped by the level limit where the session is created, not by agent.
   const ids=policy.agents.filter(id=>!required||id===required);
-  if (ids.length && registry.needsProbe(ids)) await registry.ensureProbed(ids,2200);
+  if (ids.length && registry.needsProbe(ids)) await registry.ensureProbed(ids);
   await refresh(ids);
   const rows=members();
   const choice=rankMembers(policy,rows,fixed,text,permission,required,!!callerSession);
@@ -202,7 +207,8 @@ export function permitMember(agent:string, permission:PermissionMode, delegated=
 }
 
 export function routingView(): AssistantRoutingView {
-  const fixed=fixedAgent(), config=currentPolicy(), usage=assistantUsage(), agents=members(usage.byAgent);
+  const fixed=fixedAgent(), config=currentPolicy(), usage=assistantUsage(), agents=members(usage.byAgent)
+    .map(({unconfirmed,...a})=>({...a,ready:a.ready && !unconfirmed}));
   const policy=config ?? initialPolicy(fixed);
   // A changed binding needs fresh consent. Never copy an old grant to a new provider.
   if (policy.apiGrants) {

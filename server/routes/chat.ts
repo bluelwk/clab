@@ -82,7 +82,7 @@ import { clientSource } from '../session-changes.js';
 import { deltaHeader, directCursor, directHandoff, directScope, forgetDirectMember,
   nativeDirectAgent, saveDirectMember, validDirectToken } from '../direct-member-sessions.js';
 import { RunProjector } from '../agents/projector.js';
-import { scoreAgentSkills } from '../agents/types.js';
+import { probeUnanswered, scoreAgentSkills } from '../agents/types.js';
 import { boundModelForAgent, resolveStoredModelForAgent } from '../model-routing.js';
 import { getCachedDefaultModelForAgent } from '../agents/modelCatalog.js';
 import { getRawCredential } from '../agent-credentials.js';
@@ -3648,7 +3648,7 @@ app.post("/api/group-chat", (req,res,next) => req.body?.assistantTeam === undefi
     const workPermission = isPermissionMode(turnPermission) ? turnPermission : isAiCross ? 'plan' : 'default';
     const canWork = (id: string) => !registry.modeError(id, workPermission);
     const researchProgress = isResearch ? beginResearch(session.id, userMessageId, taskPrompt, abortRound, configuredTeam,
-      id => members.includes(id) && canWork(id) && availableForTurn(id)) : undefined;
+      id => members.includes(id) && canWork(id) && availableForTurn(id) && !probeUnanswered(registry.get(id)?.status)) : undefined;
     const researchTeam = researchProgress?.teamProfile;
     for (const agent of Object.values(researchTeam?.roles ?? {})) {
       if (!members.includes(agent)) members.push(agent);
@@ -4147,6 +4147,7 @@ app.post("/api/group-chat", (req,res,next) => req.body?.assistantTeam === undefi
       if (schedule && members.length > maxFanout) {
         const eligible = schedule.rank(members,{
           isUsable: availableForTurn,
+          unconfirmed: id => probeUnanswered(registry.get(id)?.status),
           canWork,
           history:id=>history?.get(id),
           economyCost:id=>turn.budget?.economyCost(id),
@@ -4386,7 +4387,7 @@ app.post("/api/group-chat", (req,res,next) => req.body?.assistantTeam === undefi
             },
             canSearch: id => id === 'codex' || (registry.get(id)?.capabilities.includes('search') ?? false),
             canPlan: id => registry.canEnforce(id, 'plan'),
-            canReview: id => registry.supportsIsolatedReview(id) && availableForTurn(id),
+            canReview: id => registry.supportsIsolatedReview(id) && availableForTurn(id) && !probeUnanswered(registry.get(id)?.status),
             canWork: isAiCross ? canWork :
               // A personal assistant outside the group may coordinate, but cannot pick up group work.
               teamRound ? id => members.includes(id) && availableForTurn(id) &&
@@ -4398,12 +4399,16 @@ app.post("/api/group-chat", (req,res,next) => req.body?.assistantTeam === undefi
               const agent = registry.get(id);
               return agent ? scoreAgentSkills(agent.skills ?? [], teamRound ? task : message) : 0;
             },
-            // 协作选人优先使用已就绪的成员。已确定的主控按与直接回复相同的规则尝试调用。
+            // 协作选人优先使用已就绪的成员。检测超时的成员排在后面，在权限可保证时尝试调用，由真实结果判断。
+            // 已确定的主控按与直接回复相同的规则尝试调用。
+            unconfirmed: id => probeUnanswered(registry.get(id)?.status),
             isUsable: id => {
               if (isReview) return true;
               if (isResearch && !canWork(id)) return false;
               if (isResearch && registry.get(id)?.status.probeState === 'timeout') return false;
-              return availableForTurn(id) || (id === ownerAgent && registry.get(id)?.status.availability === 'unknown');
+              const status = registry.get(id)?.status;
+              if (id === ownerAgent && status?.availability === 'unknown') return true;
+              return availableForTurn(id) && (!probeUnanswered(status) || canWork(id));
             },
             unavailableLabel: isResearch ? id => {
               const status: Parameters<typeof researchSkipReason>[1] = registry.get(id)?.status ?? {};

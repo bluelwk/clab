@@ -196,7 +196,7 @@ export class GroupSchedule {
   // Rank only interchangeable seats. Explicit membership, blind identities,
   // hard permissions and the order of a user-defined relay take precedence.
   rank(ids: string[], deps: Pick<OrchestratorDeps,
-    'isUsable'|'canWork'|'capabilities'|'history'|'skillScore'|'economyCost'|'canSearch'>, skill?: 'search'|'code'|'write') {
+    'isUsable'|'canWork'|'capabilities'|'history'|'skillScore'|'economyCost'|'canSearch'|'unconfirmed'>, skill?: 'search'|'code'|'write') {
     const eligible = ids.filter(id => deps.isUsable(id) && (deps.economyCost?.(id) ?? 0) >= 0);
     const ranked = rankMembers(eligible, {id:'seat',subtask:this.question,acceptance:'',writes:[],dependsOn:[],requires:[],covers:[]},deps,new Set());
     const fit = (id:string) => skill === 'search' ? deps.canSearch?.(id) : skill && deps.capabilities?.(id)?.includes(skill);

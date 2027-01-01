@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import sql, * as db from './db.js';
 import { registry } from './agents/registry.js';
 import { findDef } from './agents/definitions.js';
+import { availableForTurn } from './smart-group.js';
 import { resolveStoredModelForAgent } from './model-routing.js';
 import { deliverConversationTurn, type TurnServer } from './conversation-turn.js';
 import { isSessionWorkActive } from './run-hub.js';
@@ -94,6 +95,12 @@ export function registerConversationForwardRoutes(app: Express, getServer: () =>
         (model !== undefined && (typeof model !== 'string' || model.length > 512 || recipient.kind !== 'agent'))) {
       return res.status(400).json({ error: '请选择接收人，并填写本次指令。' });
     }
+    // 尚未检测或结果已失效时先确认一次，不把未知当成不可用。
+    if (recipient.kind === 'agent' && !availableForTurn(recipient.id) &&
+        registry.get(recipient.id)?.status.availability === 'unknown') {
+      await registry.ensureProbed([recipient.id]);
+      if (!db.getSession(source.id)) return res.status(404).json({ error: '找不到原会话。' });
+    }
     const messages = db.getMessagesBySession(source.id);
     const rows = !messageId && source.kind === 'group' ? groupHistory(source.id, messages) : messages;
     // Replies are persisted when their turn completes. Exclude an in-flight user turn by default.
@@ -108,7 +115,7 @@ export function registerConversationForwardRoutes(app: Express, getServer: () =>
     const newSession = recipient.kind === 'agent';
     const agent = newSession ? registry.get(recipient.id) : undefined;
     const existing = newSession ? undefined : db.getSession(recipient.id);
-    if (newSession && (!agent || agent.status.availability !== 'ready')) {
+    if (newSession && (!agent || !availableForTurn(agent.id))) {
       return res.status(409).json({ error: '这个 Agent 暂不可用，请重新选择。' });
     }
     if (model) {
